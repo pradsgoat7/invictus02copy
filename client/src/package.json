@@ -1,7 +1,7 @@
 {
-  "name": "src",
+  "name": "pcb-inventory-client",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,8 +11,11 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.18",
+    "axios": "^1.8.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "react-router-dom": "^7.2.0",
+    "recharts": "^2.15.1",
     "tailwindcss": "^4.1.18"
   },
   "devDependencies": {
