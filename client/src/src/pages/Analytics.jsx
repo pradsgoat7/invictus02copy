@@ -8,6 +8,15 @@ import {
 import useFetch from "../hooks/useFetch";
 import Chart from "../components/Chart";
 
+const toSortedConsumptionSeries = (rows, limit = 30) =>
+  [...(rows || [])]
+    .map((item) => ({
+      name: item.component_name,
+      value: Number(item.consumed_quantity || 0)
+    }))
+    .sort((a, b) => b.value - a.value)
+    .slice(0, limit);
+
 const Analytics = () => {
   const consumptionFetch = useFetch(fetchConsumptionAnalytics);
   const topFetch = useFetch(fetchTopComponentsAnalytics);
@@ -15,23 +24,21 @@ const Analytics = () => {
   const lowStockFetch = useFetch(fetchLowStockAnalytics);
 
   const consumptionData = useMemo(
-    () => (consumptionFetch.data?.data || []).slice(0, 10).map((item) => ({
-      name: item.component_name,
-      value: Number(item.consumed_quantity)
-    })),
+    () =>
+      (consumptionFetch.data?.data || []).slice(0, 30).map((item) => ({
+        name: item.component_name,
+        value: Number(item.consumed_quantity || 0)
+      })),
     [consumptionFetch.data]
   );
 
   const topData = useMemo(
-    () => (topFetch.data?.data || []).map((item) => ({
-      name: item.component_name,
-      value: Number(item.consumed_quantity)
-    })),
+    () => toSortedConsumptionSeries(topFetch.data?.data, 30),
     [topFetch.data]
   );
 
   const productionData = useMemo(
-    () => (productionFetch.data?.data || []).slice(0, 10).map((item) => ({
+    () => (productionFetch.data?.data || []).slice(0, 30).map((item) => ({
       name: item.part_code,
       value: Number(item.total_produced)
     })),
@@ -60,7 +67,7 @@ const Analytics = () => {
   return (
     <div className="grid gap-4 xl:grid-cols-2">
       <Chart title="Component Consumption" data={consumptionData} xKey="name" yKey="value" color="#0f766e" />
-      <Chart title="Top Consumed Components" data={topData} xKey="name" yKey="value" color="#1d4ed8" />
+      <Chart title="Top Consumed Components" data={topData} xKey="name" yKey="value" type="pie" color="#1d4ed8" />
       <Chart title="Production Summary" data={productionData} xKey="name" yKey="value" type="line" color="#b45309" />
       <Chart title="Low Stock Snapshot" data={lowStockData} xKey="name" yKey="value" color="#be123c" />
     </div>
@@ -68,3 +75,4 @@ const Analytics = () => {
 };
 
 export default Analytics;
+

@@ -15,6 +15,22 @@ export const parseExcelFile = (filePath) => {
   });
 };
 
+export const parseExcelFileAsMatrix = (filePath) => {
+  const workbook = xlsx.readFile(filePath, { cellDates: false });
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) {
+    return [];
+  }
+
+  const sheet = workbook.Sheets[sheetName];
+  return xlsx.utils.sheet_to_json(sheet, {
+    header: 1,
+    defval: null,
+    raw: false,
+    blankrows: false
+  });
+};
+
 const normalizeHeader = (value) =>
   String(value ?? "")
     .toLowerCase()

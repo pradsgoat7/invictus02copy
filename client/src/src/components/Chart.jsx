@@ -7,8 +7,25 @@
   XAxis,
   YAxis,
   LineChart,
-  Line
+  Line,
+  PieChart,
+  Pie,
+  Cell,
+  Legend
 } from "recharts";
+
+const pieColors = [
+  "#1d4ed8",
+  "#0f766e",
+  "#b45309",
+  "#be123c",
+  "#7c3aed",
+  "#0369a1",
+  "#166534",
+  "#9a3412",
+  "#a21caf",
+  "#374151"
+];
 
 const Chart = ({ title, data, xKey, yKey, type = "bar", color = "#0f172a", height = 280 }) => {
   return (
@@ -24,6 +41,16 @@ const Chart = ({ title, data, xKey, yKey, type = "bar", color = "#0f172a", heigh
               <Tooltip />
               <Line type="monotone" dataKey={yKey} stroke={color} strokeWidth={2} dot={false} />
             </LineChart>
+          ) : type === "pie" ? (
+            <PieChart>
+              <Tooltip />
+              <Legend />
+              <Pie data={data} dataKey={yKey} nameKey={xKey} cx="50%" cy="50%" outerRadius={90} label>
+                {data.map((entry, index) => (
+                  <Cell key={`${entry[xKey]}-${index}`} fill={pieColors[index % pieColors.length]} />
+                ))}
+              </Pie>
+            </PieChart>
           ) : (
             <BarChart data={data}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />

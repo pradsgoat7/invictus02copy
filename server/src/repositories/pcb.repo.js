@@ -56,3 +56,30 @@ export const getPcbComponentsForUpdate = async (pcbId, client = pool) => {
   const { rows } = await client.query(query, [pcbId]);
   return rows;
 };
+
+export const listWithBom = async (client = pool) => {
+  const query = `
+    SELECT
+      p.id,
+      p.part_code,
+      COALESCE(
+        json_agg(
+          json_build_object(
+            'component_id', c.id,
+            'component_name', c.name,
+            'quantity_required', pc.quantity_required
+          )
+          ORDER BY c.name
+        ) FILTER (WHERE c.id IS NOT NULL),
+        '[]'::json
+      ) AS bom
+    FROM pcbs p
+    LEFT JOIN pcb_components pc ON pc.pcb_id = p.id
+    LEFT JOIN components c ON c.id = pc.component_id
+    GROUP BY p.id, p.part_code
+    ORDER BY p.part_code ASC
+  `;
+
+  const { rows } = await client.query(query);
+  return rows;
+};

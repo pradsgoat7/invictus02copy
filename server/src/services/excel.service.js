@@ -1,11 +1,14 @@
-﻿import fs from "fs/promises";
+import fs from "fs/promises";
 import { withTransaction } from "../config/db.js";
-import { parseExcelFile, pickColumn } from "../utils/excelParser.js";
+import { parseExcelFile, parseExcelFileAsMatrix, pickColumn } from "../utils/excelParser.js";
 import * as componentRepo from "../repositories/component.repo.js";
 import * as pcbRepo from "../repositories/pcb.repo.js";
 import { processProduction } from "./consumption.service.js";
-import { AppError, toPositiveInt, toFiniteNumber } from "../utils/validator.js";
+import { AppError, toFiniteNumber, toPositiveInt } from "../utils/validator.js";
 import { normalizePartCode } from "../models/pcb.model.js";
+
+const DEMO_COMPONENT_STOCK = 5000;
+const DEMO_MONTHLY_REQUIRED = 3000;
 
 const cleanupUpload = async (filePath) => {
   if (!filePath) {
@@ -14,45 +17,181 @@ const cleanupUpload = async (filePath) => {
   try {
     await fs.unlink(filePath);
   } catch {
+    // Ignore cleanup errors.
   }
 };
 
+const normalizeHeader = (value) =>
+  String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+
+const findHeaderIndex = (normalizedHeader, candidates) =>
+  normalizedHeader.findIndex((value) => candidates.includes(value));
+
 export const processBajajFile = async (filePath) => {
   try {
-    const rows = parseExcelFile(filePath);
-    if (rows.length === 0) {
+    const matrix = parseExcelFileAsMatrix(filePath);
+    if (matrix.length === 0) {
       throw new AppError("Bajaj file is empty", 400);
     }
+
+    const header = matrix[0] || [];
+    const normalizedHeader = header.map(normalizeHeader);
+
+    // Deterministic left-table mapping for mixed Bajaj sheets:
+    // Spare Part | Component | Count (BOM count) ... [other summary columns]
+    const sparePartIdx = findHeaderIndex(normalizedHeader, ["sparepart", "sparepartcode", "sparepar"]);
+    const componentIdx = findHeaderIndex(normalizedHeader, ["component", "compone", "componentname"]);
+    const partCodeIndices = normalizedHeader
+      .map((value, idx) => ({ value, idx }))
+      .filter((item) => item.value === "partcode")
+      .map((item) => item.idx);
+    const countIndices = normalizedHeader
+      .map((value, idx) => ({ value, idx }))
+      .filter((item) => item.value === "count")
+      .map((item) => item.idx);
+
+    const firstPartCodeIdx = partCodeIndices.length > 0 ? partCodeIndices[0] : -1;
+    const summaryPartCodeIdx = partCodeIndices.length > 1 ? partCodeIndices[partCodeIndices.length - 1] : -1;
+    const summaryCountIdx = countIndices.find((idx) => idx > summaryPartCodeIdx);
+    const leftCountIdx = normalizedHeader.findIndex(
+      (value, idx) => value === "count" && idx > componentIdx && (firstPartCodeIdx === -1 || idx < firstPartCodeIdx)
+    );
+
+    const hasDeterministicColumns =
+      sparePartIdx !== -1 && componentIdx !== -1 && leftCountIdx !== -1;
 
     return withTransaction(async (client) => {
       let processedRows = 0;
 
-      for (const row of rows) {
-        const rawPartCode = pickColumn(row, ["Part Code", "part_code", "PartCode"]);
-        const rawComponentName = pickColumn(row, ["Component", "component", "Component Name"]);
-        const rawCount = pickColumn(row, ["Count", "count", "Quantity"]);
-        const rawMonthlyRequired = pickColumn(row, ["Monthly Required", "monthly_required", "MonthlyRequired"]);
-        const rawThreshold = pickColumn(row, ["Reorder Threshold", "reorder_threshold", "Threshold"]);
+      if (hasDeterministicColumns) {
+        const producedByPartCode = new Map();
 
-        if (!rawPartCode || !rawComponentName || rawCount === null) {
-          continue;
+        // Build production totals from right-side summary table: Part Code | Count.
+        if (summaryPartCodeIdx !== -1 && summaryCountIdx !== undefined) {
+          for (let rowIndex = 1; rowIndex < matrix.length; rowIndex += 1) {
+            const row = matrix[rowIndex] || [];
+            const rawSummaryPartCode = row[summaryPartCodeIdx];
+            const rawSummaryCount = row[summaryCountIdx];
+
+            if (!rawSummaryPartCode || rawSummaryCount === null || rawSummaryCount === "") {
+              continue;
+            }
+
+            const partCode = normalizePartCode(rawSummaryPartCode);
+            if (/^grand\s*total$/i.test(partCode)) {
+              continue;
+            }
+
+            const produced = Number(
+              typeof rawSummaryCount === "string" ? rawSummaryCount.replace(/,/g, "").trim() : rawSummaryCount
+            );
+            if (Number.isFinite(produced) && produced > 0) {
+              producedByPartCode.set(partCode, produced);
+            }
+          }
         }
 
-        const partCode = normalizePartCode(rawPartCode);
-        const componentName = String(rawComponentName).trim();
-        const quantityRequired = toFiniteNumber(rawCount, "Count");
-        const monthlyRequired = toFiniteNumber(rawMonthlyRequired ?? 0, "Monthly Required");
-        const reorderThreshold = toFiniteNumber(rawThreshold ?? 20, "Reorder Threshold");
+        for (let rowIndex = 1; rowIndex < matrix.length; rowIndex += 1) {
+          const row = matrix[rowIndex] || [];
+          const rawPartCode = row[sparePartIdx];
+          const rawComponentName = row[componentIdx];
+          const rawCount = row[leftCountIdx];
 
-        const component = await componentRepo.upsertByName({ name: componentName, monthlyRequired, reorderThreshold }, client);
-        const pcb = await pcbRepo.getOrCreateByPartCode(partCode, client);
+          if (!rawPartCode || !rawComponentName || rawCount === null || rawCount === "") {
+            continue;
+          }
 
-        await pcbRepo.upsertPcbComponent(
-          { pcbId: pcb.id, componentId: component.id, quantityRequired },
-          client
-        );
+          const partCode = normalizePartCode(rawPartCode);
+          const componentName = String(rawComponentName).trim();
+          const aggregateComponentUsage = toFiniteNumber(rawCount, "Count");
+          const produced = producedByPartCode.get(partCode);
+          const estimatedRatio = produced && produced > 0
+            ? aggregateComponentUsage / produced
+            : aggregateComponentUsage;
+          const quantityRequired = aggregateComponentUsage > 0
+            ? Math.max(1, Math.round(estimatedRatio))
+            : 0;
 
-        processedRows += 1;
+          if (quantityRequired <= 0) {
+            continue;
+          }
+
+          const component = await componentRepo.upsertByName(
+            {
+              name: componentName,
+              monthlyRequired: DEMO_MONTHLY_REQUIRED,
+              reorderThreshold: 20
+            },
+            client
+          );
+          if (Number(component.current_stock) <= 0) {
+            await componentRepo.updateStock(component.id, DEMO_COMPONENT_STOCK, client);
+          }
+          const pcb = await pcbRepo.getOrCreateByPartCode(partCode, client);
+
+          await pcbRepo.upsertPcbComponent(
+            { pcbId: pcb.id, componentId: component.id, quantityRequired },
+            client
+          );
+
+          processedRows += 1;
+        }
+      } else {
+        // Fallback for already-cleaned Bajaj files.
+        const rows = parseExcelFile(filePath);
+        for (const row of rows) {
+          const rawPartCode =
+            pickColumn(row, ["Spare Part", "Spare Part Code", "SparePar", "Spare Par"]) ??
+            pickColumn(row, ["Part Code", "part_code", "PartCode"]);
+          const rawComponentName = pickColumn(row, [
+            "Component",
+            "component",
+            "Component Name",
+            "Compone"
+          ]);
+          const rawCount = pickColumn(row, ["Count", "count", "Quantity", "Qty"]);
+          const rawMonthlyRequired = pickColumn(row, [
+            "Monthly Required",
+            "monthly_required",
+            "MonthlyRequired"
+          ]);
+          const rawThreshold = pickColumn(row, [
+            "Reorder Threshold",
+            "reorder_threshold",
+            "Threshold"
+          ]);
+
+          if (!rawPartCode || !rawComponentName || rawCount === null) {
+            continue;
+          }
+
+          const partCode = normalizePartCode(rawPartCode);
+          const componentName = String(rawComponentName).trim();
+          const quantityRequired = toFiniteNumber(rawCount, "Count");
+          const monthlyRequiredRaw = toFiniteNumber(rawMonthlyRequired ?? 0, "Monthly Required");
+          const monthlyRequired =
+            monthlyRequiredRaw > 0 ? monthlyRequiredRaw : DEMO_MONTHLY_REQUIRED;
+          const reorderThreshold = toFiniteNumber(rawThreshold ?? 20, "Reorder Threshold");
+
+          const component = await componentRepo.upsertByName(
+            { name: componentName, monthlyRequired, reorderThreshold },
+            client
+          );
+          if (Number(component.current_stock) <= 0) {
+            await componentRepo.updateStock(component.id, DEMO_COMPONENT_STOCK, client);
+          }
+          const pcb = await pcbRepo.getOrCreateByPartCode(partCode, client);
+
+          await pcbRepo.upsertPcbComponent(
+            { pcbId: pcb.id, componentId: component.id, quantityRequired },
+            client
+          );
+
+          processedRows += 1;
+        }
       }
 
       return { processedRows };
@@ -75,13 +214,21 @@ export const processAtombergFile = async (filePath, userId = null) => {
     for (let index = 0; index < rows.length; index += 1) {
       const row = rows[index];
       const rawPartCode = pickColumn(row, [
+        "Part Code",
+        "part_code",
+        "PartCode",
         "Row Labels",
+        "RowLabels"
       ]);
-      const rawOkCount = pickColumn(row, [,
+      const rawOkCount = pickColumn(row, [
+        "OK Count",
+        "ok_count",
+        "OKCount",
         "Sum of OK Count",
+        "SumofOKCount"
       ]);
 
-      if (!rawPartCode || rawOkCount === null) {
+      if (!rawPartCode || rawOkCount === null || rawOkCount === "") {
         continue;
       }
 

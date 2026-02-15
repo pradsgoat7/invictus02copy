@@ -3,7 +3,9 @@ import {
   fetchInventory,
   fetchMovements,
   updateInventory,
-  createProduction
+  createProduction,
+  mapComponentToPcb,
+  fetchPcbCatalog
 } from "../api/inventoryApi";
 import useFetch from "../hooks/useFetch";
 import { formatDateTime, formatNumber } from "../utils/formatters";
@@ -12,12 +14,23 @@ import Table from "../components/Table";
 const Inventory = () => {
   const inventoryFetch = useFetch(fetchInventory);
   const movementFetch = useFetch(fetchMovements);
+  const pcbCatalogFetch = useFetch(fetchPcbCatalog);
 
   const [inventoryForm, setInventoryForm] = useState({ componentId: "", quantityChange: "", reason: "" });
   const [productionForm, setProductionForm] = useState({ pcbId: "", partCode: "", quantity: "" });
+  const [bomMapForm, setBomMapForm] = useState({ partCode: "", componentName: "", quantityRequired: "" });
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [consumptionRows, setConsumptionRows] = useState([]);
+
+  const pcbOptions = pcbCatalogFetch.data?.data || [];
+  const bomByPartCode = useMemo(() => {
+    const map = new Map();
+    for (const pcb of pcbOptions) {
+      map.set(pcb.part_code, pcb.bom || []);
+    }
+    return map;
+  }, [pcbOptions]);
 
   const inventoryColumns = useMemo(
     () => [
@@ -49,7 +62,7 @@ const Inventory = () => {
   ];
 
   const refresh = async () => {
-    await Promise.all([inventoryFetch.execute(), movementFetch.execute()]);
+    await Promise.all([inventoryFetch.execute(), movementFetch.execute(), pcbCatalogFetch.execute()]);
   };
 
   const onInventoryUpdate = async (event) => {
@@ -67,6 +80,28 @@ const Inventory = () => {
       await refresh();
     } catch (err) {
       setError(err?.response?.data?.message || "Unable to update inventory");
+    }
+  };
+
+  const onBomMapSubmit = async (event) => {
+    event.preventDefault();
+    setMessage("");
+    setError("");
+
+    try {
+      const data = await mapComponentToPcb({
+        partCode: bomMapForm.partCode,
+        componentName: bomMapForm.componentName,
+        quantityRequired: Number(bomMapForm.quantityRequired)
+      });
+
+      setMessage(
+        `BOM updated: ${data.component.name} mapped to PCB ${data.pcb.partCode} with qty ${data.mapping.quantity_required}`
+      );
+      setBomMapForm({ partCode: "", componentName: "", quantityRequired: "" });
+      await refresh();
+    } catch (err) {
+      setError(err?.response?.data?.message || "Unable to map component to PCB");
     }
   };
 
@@ -91,16 +126,21 @@ const Inventory = () => {
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid gap-4 xl:grid-cols-3">
         <form onSubmit={onProduction} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
           <h2 className="text-lg font-semibold text-slate-900">Record Production</h2>
-          <input
-            type="text"
-            placeholder="Part Code (preferred with current backend)"
+          <select
             value={productionForm.partCode}
             onChange={(e) => setProductionForm((prev) => ({ ...prev, partCode: e.target.value }))}
             className="w-full rounded-lg border border-slate-300 px-3 py-2"
-          />
+          >
+            <option value="">Select PCB Part Code</option>
+            {pcbOptions.map((pcb) => (
+              <option key={pcb.id} value={pcb.part_code}>
+                {pcb.part_code}
+              </option>
+            ))}
+          </select>
           <input
             type="number"
             placeholder="PCB ID (optional)"
@@ -117,6 +157,18 @@ const Inventory = () => {
             required
           />
           <button className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white">Run Consumption</button>
+          {productionForm.partCode ? (
+            <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+              <p className="mb-1 font-semibold text-slate-900">BOM Preview ({productionForm.partCode})</p>
+              <ul className="max-h-28 overflow-auto space-y-1">
+                {(bomByPartCode.get(productionForm.partCode) || []).map((item) => (
+                  <li key={`${item.component_id}-${item.component_name}`}>
+                    {item.component_name}: {formatNumber(item.quantity_required)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </form>
 
         <form onSubmit={onInventoryUpdate} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
@@ -146,6 +198,53 @@ const Inventory = () => {
             required
           />
           <button className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-medium text-slate-900">Update Stock</button>
+        </form>
+
+        <form onSubmit={onBomMapSubmit} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+          <h2 className="text-lg font-semibold text-slate-900">Add Component To PCB (BOM)</h2>
+          <select
+            value={bomMapForm.partCode}
+            onChange={(e) => setBomMapForm((prev) => ({ ...prev, partCode: e.target.value }))}
+            className="w-full rounded-lg border border-slate-300 px-3 py-2"
+            required
+          >
+            <option value="">Select PCB Part Code</option>
+            {pcbOptions.map((pcb) => (
+              <option key={pcb.id} value={pcb.part_code}>
+                {pcb.part_code}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            placeholder="Component Name (e.g. CAPACITOR)"
+            value={bomMapForm.componentName}
+            onChange={(e) => setBomMapForm((prev) => ({ ...prev, componentName: e.target.value }))}
+            className="w-full rounded-lg border border-slate-300 px-3 py-2"
+            required
+          />
+          <input
+            type="number"
+            step="0.01"
+            placeholder="Quantity Required"
+            value={bomMapForm.quantityRequired}
+            onChange={(e) => setBomMapForm((prev) => ({ ...prev, quantityRequired: e.target.value }))}
+            className="w-full rounded-lg border border-slate-300 px-3 py-2"
+            required
+          />
+          <button className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white">Update BOM</button>
+          {bomMapForm.partCode ? (
+            <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+              <p className="mb-1 font-semibold text-slate-900">Current BOM ({bomMapForm.partCode})</p>
+              <ul className="max-h-28 overflow-auto space-y-1">
+                {(bomByPartCode.get(bomMapForm.partCode) || []).map((item) => (
+                  <li key={`${item.component_id}-${item.component_name}`}>
+                    {item.component_name}: {formatNumber(item.quantity_required)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </form>
       </div>
 

@@ -30,6 +30,16 @@ export const fetchComponents = async () => {
   return data;
 };
 
+export const fetchPcbCatalog = async () => {
+  const { data } = await inventoryApi.get("/api/components/pcbs");
+  return data;
+};
+
+export const mapComponentToPcb = async (payload) => {
+  const { data } = await inventoryApi.post("/api/components/bom-map", payload);
+  return data;
+};
+
 export const createProduction = async (payload) => {
   const { data } = await inventoryApi.post("/api/production", payload);
   return data;
@@ -59,4 +69,3 @@ export const fetchMovements = async () => {
   const { data } = await inventoryApi.get("/api/inventory/movements");
   return data;
 };
-

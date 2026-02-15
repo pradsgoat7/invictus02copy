@@ -20,6 +20,16 @@ export const findById = async (componentId, client = pool) => {
   return rows[0] || null;
 };
 
+export const findByName = async (name, client = pool) => {
+  const query = `
+    SELECT id, name, current_stock, monthly_required, reorder_threshold
+    FROM components
+    WHERE name = $1
+  `;
+  const { rows } = await client.query(query, [name]);
+  return rows[0] || null;
+};
+
 export const upsertByName = async ({ name, monthlyRequired = 0, reorderThreshold = 20 }, client = pool) => {
   const query = `
     INSERT INTO components (name, monthly_required, reorder_threshold)

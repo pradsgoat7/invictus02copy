@@ -52,7 +52,8 @@ const App = () => {
 
   return (
     <Routes>
-      <Route path="*" element={<ProtectedLayout />} />
+      <Route path="/login" element={<Navigate to="/" replace />} />
+      <Route path="/*" element={<ProtectedLayout />} />
     </Routes>
   );
 };
