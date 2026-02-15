@@ -8,7 +8,7 @@ import { AppError, toFiniteNumber, toPositiveInt } from "../utils/validator.js";
 import { normalizePartCode } from "../models/pcb.model.js";
 
 const DEMO_COMPONENT_STOCK = 5000;
-const DEMO_MONTHLY_REQUIRED = 3000;
+const ASSUMED_MONTHLY_PCB_PRODUCTION = 1000;
 
 const cleanupUpload = async (filePath) => {
   if (!filePath) {
@@ -56,8 +56,15 @@ export const processBajajFile = async (filePath) => {
     const firstPartCodeIdx = partCodeIndices.length > 0 ? partCodeIndices[0] : -1;
     const summaryPartCodeIdx = partCodeIndices.length > 1 ? partCodeIndices[partCodeIndices.length - 1] : -1;
     const summaryCountIdx = countIndices.find((idx) => idx > summaryPartCodeIdx);
+    const descriptionCandidates = normalizedHeader
+      .map((value, idx) => ({ value, idx }))
+      .filter((item) => item.value === "description" || item.value === "descriptio")
+      .map((item) => item.idx);
     const leftCountIdx = normalizedHeader.findIndex(
       (value, idx) => value === "count" && idx > componentIdx && (firstPartCodeIdx === -1 || idx < firstPartCodeIdx)
+    );
+    const descriptionIdx = descriptionCandidates.find(
+      (idx) => idx > componentIdx && (leftCountIdx === -1 || idx < leftCountIdx)
     );
 
     const hasDeterministicColumns =
@@ -98,6 +105,7 @@ export const processBajajFile = async (filePath) => {
           const row = matrix[rowIndex] || [];
           const rawPartCode = row[sparePartIdx];
           const rawComponentName = row[componentIdx];
+          const rawDescription = descriptionIdx !== undefined ? row[descriptionIdx] : null;
           const rawCount = row[leftCountIdx];
 
           if (!rawPartCode || !rawComponentName || rawCount === null || rawCount === "") {
@@ -106,6 +114,10 @@ export const processBajajFile = async (filePath) => {
 
           const partCode = normalizePartCode(rawPartCode);
           const componentName = String(rawComponentName).trim();
+          const description =
+            rawDescription && String(rawDescription).trim().toUpperCase() !== "N/A"
+              ? String(rawDescription).trim()
+              : null;
           const aggregateComponentUsage = toFiniteNumber(rawCount, "Count");
           const produced = producedByPartCode.get(partCode);
           const estimatedRatio = produced && produced > 0
@@ -119,10 +131,14 @@ export const processBajajFile = async (filePath) => {
             continue;
           }
 
+          const computedMonthlyRequired = quantityRequired * ASSUMED_MONTHLY_PCB_PRODUCTION;
+
           const component = await componentRepo.upsertByName(
             {
               name: componentName,
-              monthlyRequired: DEMO_MONTHLY_REQUIRED,
+              partNumber: partCode,
+              description,
+              monthlyRequired: computedMonthlyRequired,
               reorderThreshold: 20
             },
             client
@@ -153,11 +169,7 @@ export const processBajajFile = async (filePath) => {
             "Compone"
           ]);
           const rawCount = pickColumn(row, ["Count", "count", "Quantity", "Qty"]);
-          const rawMonthlyRequired = pickColumn(row, [
-            "Monthly Required",
-            "monthly_required",
-            "MonthlyRequired"
-          ]);
+          const rawDescription = pickColumn(row, ["Description", "description", "Descriptio"]);
           const rawThreshold = pickColumn(row, [
             "Reorder Threshold",
             "reorder_threshold",
@@ -170,14 +182,16 @@ export const processBajajFile = async (filePath) => {
 
           const partCode = normalizePartCode(rawPartCode);
           const componentName = String(rawComponentName).trim();
+          const description =
+            rawDescription && String(rawDescription).trim().toUpperCase() !== "N/A"
+              ? String(rawDescription).trim()
+              : null;
           const quantityRequired = toFiniteNumber(rawCount, "Count");
-          const monthlyRequiredRaw = toFiniteNumber(rawMonthlyRequired ?? 0, "Monthly Required");
-          const monthlyRequired =
-            monthlyRequiredRaw > 0 ? monthlyRequiredRaw : DEMO_MONTHLY_REQUIRED;
+          const monthlyRequired = quantityRequired * ASSUMED_MONTHLY_PCB_PRODUCTION;
           const reorderThreshold = toFiniteNumber(rawThreshold ?? 20, "Reorder Threshold");
 
           const component = await componentRepo.upsertByName(
-            { name: componentName, monthlyRequired, reorderThreshold },
+            { name: componentName, partNumber: partCode, description, monthlyRequired, reorderThreshold },
             client
           );
           if (Number(component.current_stock) <= 0) {

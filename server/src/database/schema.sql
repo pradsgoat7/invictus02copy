@@ -16,6 +16,8 @@ CREATE TABLE users (
 CREATE TABLE components (
   id BIGSERIAL PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,
+  part_number TEXT,
+  description TEXT,
   current_stock NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (current_stock >= 0),
   monthly_required NUMERIC(14, 2) NOT NULL DEFAULT 0 CHECK (monthly_required >= 0),
   reorder_threshold NUMERIC(5, 2) NOT NULL DEFAULT 20 CHECK (reorder_threshold >= 0 AND reorder_threshold <= 100),

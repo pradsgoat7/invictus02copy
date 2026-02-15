@@ -5,7 +5,7 @@ const links = [
   { label: "Inventory", to: "/inventory" },
   { label: "Upload Data", to: "/upload" },
   { label: "Analytics", to: "/analytics" },
-  { label: "Low Stock", to: "/low-stock" }
+  { label: "Low Stock List (Procurement Trigger)", to: "/low-stock" }
 ];
 
 const Sidebar = () => {

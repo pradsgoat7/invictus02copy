@@ -4,7 +4,9 @@ export const getInventorySnapshot = async (client = pool) => {
   const query = `
     SELECT
       c.id,
+      c.part_number,
       c.name,
+      c.description,
       c.current_stock,
       c.monthly_required,
       c.reorder_threshold,
@@ -25,7 +27,9 @@ export const getLowStockReport = async (client = pool) => {
   const query = `
     SELECT
       c.id,
+      c.part_number,
       c.name,
+      c.description,
       c.current_stock,
       c.monthly_required,
       c.reorder_threshold,

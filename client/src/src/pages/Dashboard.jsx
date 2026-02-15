@@ -13,11 +13,13 @@ const Dashboard = () => {
     const inventory = inventoryData?.data || [];
     const lowStock = lowStockData?.data || [];
     const production = productionData?.data || [];
+    const totalProduced = production.reduce((sum, row) => sum + Number(row.quantity || 0), 0);
 
     return [
       { label: "Components", value: formatNumber(inventory.length) },
       { label: "Low Stock Alerts", value: formatNumber(lowStock.length) },
-      { label: "Production Events", value: formatNumber(production.length) }
+      { label: "Production Events", value: formatNumber(production.length) },
+      { label: "Total PCBs Produced", value: formatNumber(totalProduced) }
     ];
   }, [inventoryData, lowStockData, productionData]);
 
@@ -30,7 +32,7 @@ const Dashboard = () => {
 
   return (
     <div className="space-y-6">
-      <section className="grid gap-4 sm:grid-cols-3">
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {stats.map((stat) => (
           <div key={stat.label} className="rounded-2xl border border-slate-200 bg-white p-4">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">{stat.label}</p>

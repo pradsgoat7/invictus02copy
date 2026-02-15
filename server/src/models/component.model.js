@@ -2,11 +2,11 @@
 import { normalizePartCode } from "./pcb.model.js";
 
 export const validateInventoryAdjustmentInput = (payload) => {
-  requireFields(payload, ["componentId", "quantityChange", "reason"]);
+  requireFields(payload, ["componentName", "quantityChange", "reason"]);
 
-  const componentId = Number(payload.componentId);
-  if (!Number.isInteger(componentId) || componentId <= 0) {
-    throw new AppError("componentId must be a positive integer", 400);
+  const componentName = String(payload.componentName || "").trim();
+  if (!componentName) {
+    throw new AppError("componentName is required", 400);
   }
 
   const quantityChange = toFiniteNumber(payload.quantityChange, "quantityChange");
@@ -16,7 +16,7 @@ export const validateInventoryAdjustmentInput = (payload) => {
     throw new AppError("reason is required", 400);
   }
 
-  return { componentId, quantityChange, reason };
+  return { componentName, quantityChange, reason };
 };
 
 export const normalizePlanningFields = (monthlyRequired, reorderThreshold) => ({
@@ -25,11 +25,14 @@ export const normalizePlanningFields = (monthlyRequired, reorderThreshold) => ({
 });
 
 export const validatePcbComponentMappingInput = (payload) => {
-  requireFields(payload, ["partCode", "componentName", "quantityRequired"]);
+  requireFields(payload, ["partCode", "componentName", "quantityRequired", "monthlyRequired", "currentStock"]);
 
   const partCode = normalizePartCode(payload.partCode);
   const componentName = String(payload.componentName || "").trim();
+  const componentDescription = String(payload.componentDescription || "").trim();
   const quantityRequired = toFiniteNumber(payload.quantityRequired, "quantityRequired");
+  const monthlyRequired = toFiniteNumber(payload.monthlyRequired, "monthlyRequired");
+  const currentStock = toFiniteNumber(payload.currentStock, "currentStock");
 
   if (!componentName) {
     throw new AppError("componentName is required", 400);
@@ -39,5 +42,13 @@ export const validatePcbComponentMappingInput = (payload) => {
     throw new AppError("quantityRequired must be greater than 0", 400);
   }
 
-  return { partCode, componentName, quantityRequired };
+  if (monthlyRequired < 0) {
+    throw new AppError("monthlyRequired must be 0 or greater", 400);
+  }
+
+  if (currentStock < 0) {
+    throw new AppError("currentStock must be 0 or greater", 400);
+  }
+
+  return { partCode, componentName, componentDescription, quantityRequired, monthlyRequired, currentStock };
 };

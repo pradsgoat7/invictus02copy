@@ -1,4 +1,4 @@
-﻿const Table = ({ columns, rows, emptyText = "No records found", rowKey = "id" }) => {
+const Table = ({ columns, rows, emptyText = "No records found", rowKey = "id", getRowClassName }) => {
   return (
     <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
       <div className="overflow-x-auto">
@@ -21,7 +21,10 @@
               </tr>
             ) : (
               rows.map((row, index) => (
-                <tr key={row[rowKey] ?? index} className="hover:bg-slate-50">
+                <tr
+                  key={row[rowKey] ?? index}
+                  className={getRowClassName ? getRowClassName(row) : "hover:bg-slate-50"}
+                >
                   {columns.map((column) => (
                     <td key={column.key} className="px-4 py-3 text-slate-700">
                       {column.render ? column.render(row) : row[column.key]}

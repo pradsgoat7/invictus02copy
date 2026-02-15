@@ -15,25 +15,24 @@ export const getStockMovements = async ({ limit, offset } = {}) =>
   inventoryRepo.listStockMovements({ limit, offset });
 
 export const manualStockUpdate = async (payload, userId) => {
-  const { componentId, quantityChange, reason } = validateInventoryAdjustmentInput(payload);
+  const { componentName, quantityChange, reason } = validateInventoryAdjustmentInput(payload);
 
   return withTransaction(async (client) => {
-    const locked = await componentRepo.lockByIds([componentId], client);
-    if (locked.length === 0) {
+    const component = await componentRepo.lockByName(componentName, client);
+    if (!component) {
       throw new AppError("Component not found", 404);
     }
 
-    const component = locked[0];
     const newStock = Number(component.current_stock) + Number(quantityChange);
     if (newStock < 0) {
       throw new AppError("Stock cannot be negative", 409);
     }
 
-    const updated = await componentRepo.updateStock(componentId, newStock, client);
+    const updated = await componentRepo.updateStock(component.id, newStock, client);
 
     await stockMovementRepo.createMovement(
       {
-        componentId,
+        componentId: component.id,
         quantityChange,
         balanceAfter: newStock,
         movementType: movementTypes.MANUAL_ADJUSTMENT,
@@ -44,7 +43,7 @@ export const manualStockUpdate = async (payload, userId) => {
       client
     );
 
-    await checkAndSyncLowStockAlert(componentId, client);
+    await checkAndSyncLowStockAlert(component.id, client);
     return updated;
   });
 };
